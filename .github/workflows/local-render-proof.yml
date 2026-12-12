@@ -1,0 +1,67 @@
+name: Render direct WebSocket preflight
+
+on:
+  push:
+    branches: [test/direct-browser-websocket]
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+  CGO_ENABLED: "0"
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d testdb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://test:test@localhost:5432/testdb?sslmode=disable
+      MIGRATE_TEST_DSN: postgres://test:test@localhost:5432/testdb?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run the repository preflight with temporary PostgreSQL
+        run: make preflight
+
+  render-binary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify renderer package
+        run: go test ./render/chrome -count=1
+      - name: Build test binary for local authenticated Chrome verification
+        run: GOOS=darwin GOARCH=arm64 go test -c -o chrome-render.test ./render/chrome
+      - run: sha256sum chrome-render.test > chrome-render.test.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrome-render-verification
+          path: |
+            chrome-render.test
+            chrome-render.test.sha256
